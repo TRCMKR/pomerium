@@ -37,6 +37,16 @@ func (p *Proxy) SignOut(w http.ResponseWriter, r *http.Request) error {
 		q.Set(urlutil.QueryRedirectURI, redirectURL.String())
 	}
 
+	if len(options.IDPProfiles) != 0 {
+		// Only forward an ID from a verified handle or a configured route.
+		// The dashboard URL is signed below, including this selection.
+		h, _ := state.sessionStore.ReadSessionHandle(r)
+		if h.GetIdentityProviderId() != "" {
+			q.Set(urlutil.QueryIdentityProviderID, h.GetIdentityProviderId())
+		} else if idp, err := options.GetIdentityProviderForRequestURL(urlutil.GetAbsoluteURL(r).String()); err == nil {
+			q.Set(urlutil.QueryIdentityProviderID, idp.GetId())
+		}
+	}
 	state.sessionStore.ClearSessionHandle(w)
 	return p.redirectToAuthenticate(w, r, authenticateDashboardRedirect{
 		subPath: endpoints.SubPathSignOut,

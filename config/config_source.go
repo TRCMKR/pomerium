@@ -4,8 +4,10 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/signal"
+	stdslices "slices"
 	"sync"
 	"syscall"
 
@@ -261,8 +263,16 @@ func (src *FileWatcherSource) onFileChange(ctx context.Context) {
 	if hash == src.hash {
 		log.Ctx(ctx).Info().Uint64("hash", src.hash).Msg("config/filewatchersource: no change detected")
 	} else {
-		// if the hash changed, trigger an update
-		// the actual config will be identical
+		// Refresh the file-backed profiles atomically, retaining the last
+		// usable snapshot if a secret is temporarily missing or invalid.
+		if len(src.cfg.Options.IDPProfiles) != 0 {
+			next := src.cfg.Clone()
+			if err := next.Options.validateIDPProfiles(); err != nil {
+				log.Ctx(ctx).Error().Err(err).Msg("config: error updating identity profiles")
+				return
+			}
+			src.cfg = next
+		}
 		src.hash = hash
 		log.Ctx(ctx).Info().Uint64("hash", src.hash).Msg("config/filewatchersource: change detected, triggering update")
 		src.Trigger(ctx, src.cfg)
@@ -299,6 +309,10 @@ func getAllConfigFilePaths(cfg *Config) []string {
 		cfg.Options.PolicyFile,
 		cfg.Options.SharedSecretFile,
 		cfg.Options.SigningKeyFile,
+	}
+
+	for _, name := range stdslices.Sorted(maps.Keys(cfg.Options.IDPProfiles)) {
+		fs = append(fs, cfg.Options.IDPProfiles[name].ClientSecretFile)
 	}
 
 	for _, pair := range cfg.Options.CertificateFiles {

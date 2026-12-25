@@ -235,7 +235,7 @@ func (src *ConfigSource) buildNewConfigLocked(ctx context.Context, cfg *config.C
 	}
 
 	src.addPolicies(ctx, cfg, policies)
-	return nil
+	return cfg.Options.ValidateRouteIDPProfiles()
 }
 
 func (src *ConfigSource) applySettingsLocked(ctx context.Context, cfg *config.Config) {

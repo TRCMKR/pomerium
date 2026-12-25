@@ -1,6 +1,7 @@
 package authenticateflow_test
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net/http"
@@ -154,4 +155,60 @@ func TestMultiDomainLogin(t *testing.T) {
 
 	// The client should not be authenticated for route D.
 	assertRedirect(upstreamD.Get(routeD, withSharedClient))
+}
+
+// TestIDPProfileMultiClientSSO exercises the complete proxy, authorize and
+// authenticate flow with one browser, two OIDC clients and three hosts.
+func TestIDPProfileMultiClientSSO(t *testing.T) {
+	env := testenv.New(t)
+	env.Add(scenarios.NewIDP([]*scenarios.User{
+		{Email: "staff@example.com"}, {Email: "customer@example.com"},
+	}, scenarios.WithEnablePKCE(true)))
+	env.Add(testenv.ModifierFunc(func(_ context.Context, cfg *config.Config) {
+		cfg.Options.ClientID, cfg.Options.ClientSecret = "", ""
+		cfg.Options.IDPProfiles = map[string]config.IDPProfile{
+			"internal":  {ClientID: "staff", ClientSecret: "staff-secret", AdditionalScopes: []string{"org:1"}},
+			"customers": {ClientID: "radio", ClientSecret: "radio-secret", AdditionalScopes: []string{"org:2"}},
+		}
+	}))
+	admin, routeA := newHTTPUpstream(env, "staff")
+	radio, routeB := newHTTPUpstream(env, "radio")
+	ops, routeC := newHTTPUpstream(env, "ops")
+	routeA.Policy(func(p *config.Policy) { p.IDPProfile = "internal" })
+	routeB.Policy(func(p *config.Policy) { p.IDPProfile = "customers" })
+	routeC.Policy(func(p *config.Policy) { p.IDPProfile = "internal" })
+	env.Start()
+	snippets.WaitStartupComplete(env)
+
+	jar, err := cookiejar.New(nil)
+	require.NoError(t, err)
+	var prompts []string
+	browser := upstreams.ClientHook(func(c *http.Client) *http.Client {
+		c.Jar = jar
+		c.CheckRedirect = func(r *http.Request, via []*http.Request) error {
+			if len(via) > 10 {
+				return http.ErrUseLastResponse
+			}
+			q := r.URL.Query()
+			if q.Get("client_id") != "" && q.Get("scope") != "" {
+				prompts = append(prompts, q.Get("client_id")+" "+q.Get("scope"))
+			}
+			return nil
+		}
+		return c
+	})
+	check := func(resp *http.Response, err error) {
+		t.Helper()
+		require.NoError(t, err)
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		require.Equal(t, "hello world\n", string(body))
+	}
+	check(admin.Get(routeA, browser, upstreams.AuthenticateAs("staff@example.com")))
+	check(radio.Get(routeB, browser, upstreams.AuthenticateAs("customer@example.com")))
+	// No credentials for the third host: this must reuse the Staff session.
+	check(ops.Get(routeC, browser))
+	require.Equal(t, []string{"staff openid email profile org:1", "radio openid email profile org:2"}, prompts)
 }

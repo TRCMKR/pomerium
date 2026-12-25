@@ -50,6 +50,7 @@ type authenticateState struct {
 	cookieCipher        cipher.AEAD
 	sessionHandleReader sessions.HandleReader
 	sessionHandleWriter sessions.HandleWriter
+	profileStores       map[string]sessions.HandleReaderWriter
 
 	csrf *csrfCookieValidation
 
@@ -104,18 +105,37 @@ func newAuthenticateStateFromConfig(
 		return nil, err
 	}
 
-	cookieStore, err := cookie.New(func() cookie.Options {
-		return cookie.Options{
-			Name:     cfg.Options.CookieName + "_authenticate",
-			Domain:   cfg.Options.CookieDomain,
-			Secure:   true,
-			HTTPOnly: cfg.Options.CookieHTTPOnly,
-			Expire:   cfg.Options.CookieExpire,
-			SameSite: cfg.Options.GetCookieSameSite(),
-		}
-	}, encoder)
+	newStore := func(suffix string) (sessions.HandleReaderWriter, error) {
+		return cookie.New(func() cookie.Options {
+			return cookie.Options{
+				Name:     cfg.Options.CookieName + "_authenticate" + suffix,
+				Domain:   cfg.Options.CookieDomain,
+				Secure:   true,
+				HTTPOnly: cfg.Options.CookieHTTPOnly,
+				Expire:   cfg.Options.CookieExpire,
+				SameSite: cfg.Options.GetCookieSameSite(),
+			}
+		}, encoder)
+	}
+	cookieStore, err := newStore("")
 	if err != nil {
 		return nil, err
+	}
+	// The dashboard uses the last active handle. Keep independent signed
+	// handles for SSO across hosts within each self-hosted OIDC profile.
+	if len(cfg.Options.IDPProfiles) != 0 && !cfg.Options.UseStatelessAuthenticateFlow() {
+		state.profileStores = make(map[string]sessions.HandleReaderWriter)
+		for name := range cfg.Options.IDPProfiles {
+			idp, err := cfg.Options.GetIdentityProviderForPolicy(&config.Policy{IDPProfile: name})
+			if err != nil {
+				return nil, err
+			}
+			store, err := newStore("_" + name)
+			if err != nil {
+				return nil, err
+			}
+			state.profileStores[idp.GetId()] = store
+		}
 	}
 
 	state.csrf = newCSRFCookieValidation(
@@ -150,4 +170,34 @@ func newAuthenticateStateFromConfig(
 	}
 
 	return state, nil
+}
+
+// writeSessionHandle also records the last active session for the account dashboard.
+func (s *authenticateState) writeSessionHandle(w http.ResponseWriter, h *session.Handle) error {
+	if store := s.profileStores[h.GetIdentityProviderId()]; store != nil {
+		if err := store.WriteSessionHandle(w, h); err != nil {
+			return err
+		}
+	}
+	return s.sessionHandleWriter.WriteSessionHandle(w, h)
+}
+
+func (s *authenticateState) readSessionHandle(r *http.Request, idpID string) (*session.Handle, error) {
+	if store := s.profileStores[idpID]; store != nil {
+		return store.ReadSessionHandle(r)
+	}
+	return s.sessionHandleReader.ReadSessionHandle(r)
+}
+
+func (s *authenticateState) clearSessionHandle(w http.ResponseWriter, r *http.Request, idpID string) {
+	if store := s.profileStores[idpID]; store != nil {
+		store.ClearSessionHandle(w)
+	}
+	if len(s.profileStores) != 0 && idpID != "" {
+		// Do not clear the dashboard cookie for an unrelated active profile.
+		if h, err := s.sessionHandleReader.ReadSessionHandle(r); err == nil && h.GetIdentityProviderId() != idpID {
+			return
+		}
+	}
+	s.sessionHandleWriter.ClearSessionHandle(w)
 }

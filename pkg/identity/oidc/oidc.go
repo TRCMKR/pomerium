@@ -33,6 +33,9 @@ const Name = "oidc"
 
 var defaultScopes = []string{go_oidc.ScopeOpenID, "profile", "email", "offline_access"}
 
+// DefaultScopes returns a caller-owned copy of the generic OIDC defaults.
+func DefaultScopes() []string { return slices.Clone(defaultScopes) }
+
 var defaultAuthCodeOptions = []oauth2.AuthCodeOption{}
 
 // Provider provides a standard, OpenID Connect implementation

@@ -85,24 +85,32 @@ func NewSessionStore(options *Options) (*SessionStore, error) {
 
 // ReadSessionHandleAndCheckIDP loads the session handle from a request and checks that the idp id matches.
 func (store *SessionStore) ReadSessionHandleAndCheckIDP(r *http.Request) (*session.Handle, error) {
+	return store.ReadSessionHandleForPolicy(r, nil)
+}
+
+// ReadSessionHandleForPolicy uses the route selected by Authorize where available.
+// A second URL match may select a different policy for overlapping wildcard hosts.
+func (store *SessionStore) ReadSessionHandleForPolicy(r *http.Request, policy *Policy) (*session.Handle, error) {
 	h, err := store.ReadSessionHandle(r)
 	if err != nil {
 		return nil, err
 	}
-
-	// confirm that the identity provider id matches the handle
-	if h.IdentityProviderId != "" {
-		idp, err := store.options.GetIdentityProviderForRequestURL(urlutil.GetAbsoluteURL(r).String())
-		if err != nil {
-			return nil, err
-		}
-
-		if idp.GetId() != h.IdentityProviderId {
-			return nil, fmt.Errorf("unexpected session handle identity provider id: %s != %s",
-				idp.GetId(), h.IdentityProviderId)
-		}
+	if h.IdentityProviderId == "" && len(store.options.IDPProfiles) == 0 {
+		return h, nil // Legacy session handles without a provider.
 	}
-
+	var idp *identitypb.Provider
+	if policy != nil && len(store.options.IDPProfiles) != 0 {
+		idp, err = store.options.GetIdentityProviderForPolicy(policy)
+	} else {
+		idp, err = store.options.GetIdentityProviderForRequestURL(urlutil.GetAbsoluteURL(r).String())
+	}
+	if err != nil {
+		return nil, err
+	}
+	if idp.GetId() != h.IdentityProviderId {
+		return nil, fmt.Errorf("unexpected session handle identity provider id: %s != %s",
+			idp.GetId(), h.IdentityProviderId)
+	}
 	return h, nil
 }
 

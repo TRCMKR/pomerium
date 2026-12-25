@@ -185,7 +185,7 @@ func (a *Authenticate) SignIn(w http.ResponseWriter, r *http.Request) error {
 
 	h, err := a.getSessionHandleFromRequest(r)
 	if err != nil {
-		state.sessionHandleWriter.ClearSessionHandle(w)
+		state.clearSessionHandle(w, r, a.getIdentityProviderIDForRequest(r))
 		return err
 	}
 
@@ -227,7 +227,7 @@ func (a *Authenticate) reauthenticateOrFail(w http.ResponseWriter, r *http.Reque
 
 	state.flow.LogAuthenticateEvent(r)
 
-	state.sessionHandleWriter.ClearSessionHandle(w)
+	state.clearSessionHandle(w, r, idpID)
 	redirectURL := state.redirectURL.ResolveReference(r.URL)
 	redirectURLValues := redirectURL.Query()
 	var traceID string
@@ -385,6 +385,10 @@ Or contact your administrator.
 		return nil, fmt.Errorf("error unmarshaling session handle: %w", err)
 	}
 
+	// The provider comes from the authenticated OAuth state, never from a claim.
+	if len(options.IDPProfiles) > 0 {
+		h.IdentityProviderId = idpID
+	}
 	h = h.WithNewIssuer(state.redirectURL.Hostname(), []string{state.redirectURL.Hostname()})
 	if nextRedirectURL, err := urlutil.ParseAndValidateURL(redirectURL.Query().Get(urlutil.QueryRedirectURI)); err == nil {
 		h.Aud = append(h.Aud, nextRedirectURL.Hostname())
@@ -396,7 +400,7 @@ Or contact your administrator.
 	}
 
 	// ...  and the user state to local storage.
-	if err := state.sessionHandleWriter.WriteSessionHandle(w, h); err != nil {
+	if err := state.writeSessionHandle(w, h); err != nil {
 		return nil, fmt.Errorf("failed saving new session: %w", err)
 	}
 
@@ -405,7 +409,7 @@ Or contact your administrator.
 
 func (a *Authenticate) getSessionHandleFromRequest(r *http.Request) (*session.Handle, error) {
 	state := a.state.Load()
-	return state.sessionHandleReader.ReadSessionHandle(r)
+	return state.readSessionHandle(r, r.FormValue(urlutil.QueryIdentityProviderID))
 }
 
 func (a *Authenticate) userInfo(w http.ResponseWriter, r *http.Request) error {
@@ -497,5 +501,11 @@ func (a *Authenticate) getIdentityProviderIDForRequest(r *http.Request) string {
 	if err := r.ParseForm(); err != nil {
 		return ""
 	}
-	return a.state.Load().flow.GetIdentityProviderIDForURLValues(r.Form)
+	state := a.state.Load()
+	if len(state.profileStores) != 0 && r.Form.Get(urlutil.QueryIdentityProviderID) == "" {
+		if h, err := state.sessionHandleReader.ReadSessionHandle(r); err == nil && state.profileStores[h.GetIdentityProviderId()] != nil {
+			return h.GetIdentityProviderId()
+		}
+	}
+	return state.flow.GetIdentityProviderIDForURLValues(r.Form)
 }

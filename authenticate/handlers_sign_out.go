@@ -1,7 +1,6 @@
 package authenticate
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -46,14 +45,30 @@ func (a *Authenticate) signOutAndRedirect(w http.ResponseWriter, r *http.Request
 	defer span.End()
 
 	options := a.options.Load()
-	idpID := a.getIdentityProviderIDForRequest(r)
+	state := a.state.Load()
+	// The signature covers URL parameters, not a POST body. Use the same
+	// signed handle and client for both token revocation and end_session.
+	idpID := r.URL.Query().Get(urlutil.QueryIdentityProviderID)
+	h, _ := state.readSessionHandle(r, idpID)
+	if h.GetIdentityProviderId() != "" {
+		if idpID != "" && h.GetIdentityProviderId() != idpID {
+			// A different profile is active. Never revoke it by accident.
+			h = nil
+		} else {
+			idpID = h.GetIdentityProviderId()
+		}
+	}
+	if idpID == "" {
+		idpID = a.getIdentityProviderIDForRequest(r)
+	}
+	state.clearSessionHandle(w, r, idpID)
 
 	authenticator, err := a.cfg.getIdentityProvider(a.backgroundCtx, a.tracerProvider, options, idpID)
 	if err != nil {
 		return err
 	}
 
-	rawIDToken := a.revokeSession(ctx, w, r)
+	rawIDToken := state.flow.RevokeSession(ctx, r, authenticator, h)
 
 	authenticateURL, err := options.GetAuthenticateURL()
 	if err != nil {
@@ -89,26 +104,4 @@ func (a *Authenticate) signOutAndRedirect(w http.ResponseWriter, r *http.Request
 
 	httputil.Redirect(w, r, signOutURL, http.StatusFound)
 	return nil
-}
-
-// revokeSession always clears the local session and tries to revoke the associated session stored in the
-// databroker. If successful, it returns the original `id_token` of the session, if failed, returns
-// and empty string.
-func (a *Authenticate) revokeSession(ctx context.Context, w http.ResponseWriter, r *http.Request) string {
-	state := a.state.Load()
-	options := a.options.Load()
-
-	// clear the user's local session no matter what
-	defer state.sessionHandleWriter.ClearSessionHandle(w)
-
-	idpID := r.FormValue(urlutil.QueryIdentityProviderID)
-
-	authenticator, err := a.cfg.getIdentityProvider(a.backgroundCtx, a.tracerProvider, options, idpID)
-	if err != nil {
-		return ""
-	}
-
-	h, _ := a.getSessionHandleFromRequest(r)
-
-	return state.flow.RevokeSession(ctx, r, authenticator, h)
 }

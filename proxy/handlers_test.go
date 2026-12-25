@@ -390,3 +390,23 @@ func encodeSessionHandle(t *testing.T, opts *config.Options, h *session.Handle) 
 
 	return string(sessionBS)
 }
+
+func TestIDPProfileSignOutRedirect(t *testing.T) {
+	opts := testOptions(t)
+	opts.Provider, opts.ProviderURL = "oidc", "https://issuer.example"
+	opts.IDPProfiles = map[string]config.IDPProfile{"staff": {ClientID: "staff-client", ClientSecret: "secret"}}
+	p, err := New(t.Context(), config.New(opts))
+	require.NoError(t, err)
+	idp, err := opts.GetIdentityProviderForPolicy(&config.Policy{IDPProfile: "staff"})
+	require.NoError(t, err)
+	w := httptest.NewRecorder()
+	require.NoError(t, p.state.Load().sessionStore.WriteSessionHandle(w, session.NewHandle(idp.Id)))
+	r := httptest.NewRequest(http.MethodGet, "https://admin.example/.pomerium/sign_out?"+urlutil.QueryIdentityProviderID+"=other", nil)
+	r.AddCookie(w.Result().Cookies()[0])
+	w = httptest.NewRecorder()
+	require.NoError(t, p.SignOut(w, r))
+	redirect, err := w.Result().Location()
+	require.NoError(t, err)
+	require.Equal(t, idp.Id, redirect.Query().Get(urlutil.QueryIdentityProviderID))
+	require.NoError(t, urlutil.NewSignedURL(p.state.Load().sharedKey, redirect).Validate())
+}

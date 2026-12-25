@@ -182,6 +182,8 @@ type Policy struct {
 	// SetResponseHeaders sets response headers.
 	SetResponseHeaders map[string]string `mapstructure:"set_response_headers" yaml:"set_response_headers,omitempty"`
 
+	// IDPProfile selects a local OIDC profile instead of per-route credentials.
+	IDPProfile string `mapstructure:"idp_profile" yaml:"idp_profile,omitempty" json:"idp_profile,omitempty"`
 	// IDPClientID is the client id used for the identity provider.
 	IDPClientID string `mapstructure:"idp_client_id" yaml:"idp_client_id,omitempty"`
 	// IDPClientSecret is the client secret used for the identity provider.

@@ -136,7 +136,7 @@ func (a *Authorize) loadSession(
 		return nil, err
 	}
 
-	h, hErr := a.state.Load().sessionStore.ReadSessionHandleAndCheckIDP(hreq)
+	h, hErr := a.state.Load().sessionStore.ReadSessionHandleForPolicy(hreq, req.Policy)
 	if h == nil {
 		log.Ctx(ctx).Debug().
 			Str("request-id", requestID).

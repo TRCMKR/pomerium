@@ -156,6 +156,10 @@ type Options struct {
 	Scopes                         []string  `mapstructure:"idp_scopes" yaml:"idp_scopes,omitempty"`
 	IDPAccessTokenAllowedAudiences *[]string `mapstructure:"idp_access_token_allowed_audiences" yaml:"idp_access_token_allowed_audiences,omitempty"`
 
+	// IDPProfiles groups OIDC credentials and extra scopes for named routes.
+	IDPProfiles       map[string]IDPProfile `mapstructure:"idp_profiles" yaml:"idp_profiles,omitempty" json:"-"`
+	IDPProfilesStrict bool                  `mapstructure:"idp_profiles_strict" yaml:"idp_profiles_strict,omitempty"`
+
 	// IdentityProviders declares additional identity providers, keyed by
 	// provider name. Currently usable only to verify JWT bearer tokens from
 	// non-interactive workloads on routes whose BearerTokenFormat is
@@ -443,6 +447,18 @@ func checkConfigKeysErrors(configFile string, o *Options, unused []string) error
 	var err error
 
 	for _, check := range checks {
+		// Treat misspelled profile fields as errors, especially additional_scopes.
+		if len(o.IDPProfiles) > 0 {
+			switch check.Key {
+			case "routes.idp_client_secret_file", "policy.idp_client_secret_file", "routes.idp_scopes", "policy.idp_scopes":
+				return fmt.Errorf("config: %s belongs in an idp_profile, not on the route", check.Key)
+			}
+		}
+		if strings.HasPrefix(check.Key, "idp_profile") ||
+			strings.HasPrefix(check.Key, "routes.idp_profile") ||
+			strings.HasPrefix(check.Key, "policy.idp_profile") {
+			return fmt.Errorf("unknown configuration option %q", check.Key)
+		}
 		var evt *zerolog.Event
 		switch check.KeyAction {
 		case KeyActionError:
@@ -665,6 +681,10 @@ func (o *Options) Validate() error {
 	}
 	if err := o.parsePolicy(); err != nil {
 		return fmt.Errorf("config: failed to parse policy: %w", err)
+	}
+
+	if err := o.validateIDPProfiles(); err != nil {
+		return err
 	}
 
 	if err := o.parseHeaders(ctx); err != nil {
