@@ -76,7 +76,21 @@ without authentication.
   Authenticate session. Sign-out selects the corresponding OIDC client.
   ZITADEL controls the scope of its own end-session operation.
 
-Pushes to `trcmkr/v0.34.4` run `TRCMKR Pomerium`. An accepted build publishes
-`ghcr.io/trcmkr/pomerium:0.34.4-trcmkr.<run-number>` and `sha-<commit>` for
-Linux amd64 and arm64. The workflow summary lists the verified index digest.
-Use that digest for reproducible deployments.
+## Publishing the fork
+
+Pushes to `trcmkr/v0.34.4` build and publish Linux amd64 and arm64 images.
+Set the repository Actions secret `GHCR_TOKEN` to a classic PAT owned by
+TRCMKR with `write:packages` (includes `read:packages`). No `repo` or
+`delete:packages` scope is needed. The workflow never falls back to the
+public fork's workflow token.
+
+The initialization commit starts with `[init ghcr]`. If the package is
+missing, that step pushes only an empty `FROM scratch` image under
+`ghcr.io/trcmkr/pomerium-core:bootstrap`, before checkout. The build
+requires the authenticated owner's API to confirm the package is private.
+A missing or unreadable package stops regular pushes. If initial setup
+stops for a missing token, set the secret and rerun that job.
+
+Use `ghcr.io/trcmkr/pomerium-core:0.34.4` for the latest branch build.
+Each push also tags `0.34.4-trcmkr.<run-number>` and `sha-<commit>`.
+Pin the digest from the workflow summary for a reproducible deployment.

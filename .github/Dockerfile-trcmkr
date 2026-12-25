@@ -1,10 +1,26 @@
-# The release runtime, with a pre-built, unofficial Apache-2.0 binary.
-# No target-platform RUN instructions: the ARM build needs no emulation.
-FROM gcr.io/distroless/base-nossl-debian13:latest@sha256:ca1c7e6a875e59345ae6ff182a1e0930f0ca1ffef23a9b830f8823ab348ad5dd
+# Build on the runner architecture. Only the final binaries are target-specific.
+FROM --platform=$BUILDPLATFORM node:24.23.0-bookworm@sha256:9a870218441ce75f25e49dff2ab2a8eefd47004b77da810b4b51986adf4cffcc AS ui
+WORKDIR /src/ui
+COPY ui/package.json ui/package-lock.json ./
+RUN npm ci
+COPY ui/ ./
+RUN npm run build
+
+FROM --platform=$BUILDPLATFORM golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS build
+WORKDIR /src
+COPY . .
+RUN make get-envoy
+COPY --from=ui /src/ui/dist/ ./ui/dist/
 ARG TARGETARCH
+ARG VERSION
+RUN GOOS=linux GOARCH="$TARGETARCH" make build-go VERSION="$VERSION" POMERIUM_OFFICIAL_BUILD=0 \
+    && touch /config.yaml
+
+FROM gcr.io/distroless/base-nossl-debian13:latest@sha256:ca1c7e6a875e59345ae6ff182a1e0930f0ca1ffef23a9b830f8823ab348ad5dd
 ENV AUTOCERT_DIR=/data/autocert
 WORKDIR /pomerium
-COPY LICENSE config.yaml ./
-COPY ${TARGETARCH}/pomerium /bin/pomerium
+COPY LICENSE ./
+COPY --from=build /config.yaml ./
+COPY --from=build /src/bin/pomerium /bin/pomerium
 ENTRYPOINT ["/bin/pomerium"]
 CMD ["--config", "/pomerium/config.yaml"]
