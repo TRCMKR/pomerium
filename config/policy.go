@@ -837,6 +837,12 @@ func (p *Policy) Validate() error {
 	return nil
 }
 
+// HashInclude preserves upstream route checksums when profiles are unused.
+// A profile change on an opted-in route must still change its checksum.
+func (p *Policy) HashInclude(field string, _ any) (bool, error) {
+	return field != "IDPProfile" || p.IDPProfile != "", nil
+}
+
 // Checksum returns the xxh3 hash for the policy.
 func (p *Policy) Checksum() uint64 {
 	return hashutil.MustHash(p)

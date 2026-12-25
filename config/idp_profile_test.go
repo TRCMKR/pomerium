@@ -194,6 +194,9 @@ routes:
 	another, err := o.GetIdentityProviderForPolicy(&Policy{IDPProfile: "another"})
 	require.NoError(t, err)
 	require.NotEqual(t, staff.Id, another.Id)
+	otherRoute := o.Routes[0]
+	otherRoute.IDPProfile = "another"
+	require.NotEqual(t, o.Routes[0].Checksum(), otherRoute.Checksum())
 	o.Routes = nil
 	_, err = o.GetIdentityProviderForID(staff.Id)
 	require.NoError(t, err)

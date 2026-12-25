@@ -44,8 +44,8 @@ jobs:
       - name: Check profiles, session isolation and OIDC
         run: |
           go test -count=1 -p 2 -ldflags="-s -w" \
-            -run 'TestIDPProfile|TestOptions_GetIdentityProviderForPolicy|TestSessionStore_|TestAuthenticate_SignOut|TestProxy_SignOut|TestPoliciesWithDifferentAudiencesShareProviderID|TestSignIn$|TestSignOut$|TestAuthenticate_SessionValidatorMiddleware' \
-            ./config ./authenticate ./proxy ./pkg/identity/oidc
+            -run 'TestIDPProfile|TestOptions_GetIdentityProviderForPolicy|TestSessionStore_|TestAuthenticate_SignOut|TestProxy_SignOut|TestPoliciesWithDifferentAudiencesShareProviderID|TestSignIn$|TestSignOut$|TestAuthenticate_SessionValidatorMiddleware|Test_logAuthorizeCheck|Test_populateLogEvent' \
+            ./config ./authenticate ./proxy ./authorize ./pkg/identity/oidc
           go test -count=1 -p 2 -ldflags="-s -w" ./internal/authenticateflow ./pkg/grpc/identity
 
       - name: Cross-compile both binaries
